@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Pannic editor</title>
     <link rel="stylesheet" href="./styles/index.css">
+    <link rel="stylesheet" href="./styles/status.css">
 </head>
 <body>
     <div class="window">
@@ -22,6 +23,7 @@
                     </div>
                     <h2>Arrastra un video aquí</h2>
                     <p>Formatos MP4 y MOV</p>
+                    <p class="file-name" id="file-name"></p>
                     <label class="pick">
                         Seleccionar video
                         <input type="file" id="video-input" accept=".mp4,.mov,video/mp4,video/quicktime">
@@ -54,37 +56,14 @@
                     </label>
                 </div>
 
+                <div class="status" id="status"></div>
+
                 <button class="export" id="btn-export" disabled>Exportar</button>
             </aside>
 
         </div>
     </div>
 
-    <script>
-        const zone = document.getElementById('dropzone');
-        const input = document.getElementById('video-input');
-        const exportBtn = document.getElementById('btn-export');
-
-        const enable = () => { 
-            exportBtn.disabled = !input.files.length; 
-        };
-
-        input.addEventListener('change', enable);
-
-        ['dragenter', 'dragover'].forEach((t) => 
-            zone.addEventListener(t, (e) => { 
-                e.preventDefault(); zone.classList.add('over'); 
-            }));
-
-        ['dragleave', 'drop'].forEach((t) => zone.addEventListener(t, (e) => { 
-            e.preventDefault(); zone.classList.remove('over'); 
-        }));
-
-        zone.addEventListener('drop', (e) => { 
-            if (e.dataTransfer.files.length) { 
-                input.files = e.dataTransfer.files; enable(); 
-            } 
-        });
-    </script>
+    <script src="./renderer.js"></script>
 </body>
 </html>
