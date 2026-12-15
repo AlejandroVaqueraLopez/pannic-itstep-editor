@@ -3,8 +3,8 @@ const input = document.getElementById('video-input');
 const exportButton = document.getElementById('btn-export');
 const fileName = document.getElementById('file-name');
 const statusText = document.getElementById('status');
-const captionSwitch = document.getElementById('switch-caption');
 const cutSilencesSwitch = document.getElementById('switch-cut-silences');
+const captionSwitch = document.getElementById('switch-caption');
 
 let isExporting = false;
 
@@ -59,8 +59,8 @@ exportButton.addEventListener('click', async () => {
 
     const result = await window.pannic.exportVideo({
         inputPath: window.pannic.getFilePath(input.files[0]),
-        captions: captionSwitch.checked,
-        cutSilences: cutSilencesSwitch.checked
+        cutSilences: cutSilencesSwitch.checked,
+        caption: captionSwitch.checked
     });
 
     isExporting = false;

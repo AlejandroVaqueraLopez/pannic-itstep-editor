@@ -5,13 +5,19 @@ import subprocess
 import sys
 import tempfile
 
-SILENCE_NOISE_LEVEL = "-35dB"
-SILENCE_MINIMUM_SECONDS = 0.4
-SILENCE_PADDING_SECONDS = 0.1
+import captions
+import silences
+
+CAPTION_STYLE = (
+    "FontName=Arial,FontSize=18,Bold=1,"
+    "PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
+    "BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=30"
+)
 
 
 def show_status(message):
     print("STATUS: " + message, flush=True)
+
 
 def run_command(command, working_folder=None):
     result = subprocess.run(
@@ -28,73 +34,8 @@ def run_command(command, working_folder=None):
     return result
 
 
-def get_video_duration(video_path):
-    command = [
-        "ffprobe",
-        "-v", "error",
-        "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1",
-        video_path,
-    ]
-    result = run_command(command)
-    return float(result.stdout.strip())
-
-
-#silences
-def find_silences(video_path, video_duration):
-    audio_filter = "silencedetect=noise=" + SILENCE_NOISE_LEVEL + ":d=" + str(SILENCE_MINIMUM_SECONDS)
-    command = ["ffmpeg", "-i", video_path, "-vn", "-af", audio_filter, "-f", "null", "-"]
-    result = run_command(command)
-
-    silences = []
-    silence_start = None
-
-    for line in result.stderr.splitlines():
-        if "silence_start:" in line:
-            text = line.split("silence_start:")[1].strip()
-            silence_start = float(text)
-        if "silence_end:" in line:
-            text = line.split("silence_end:")[1].split("|")[0].strip()
-            silence_end = float(text)
-            if silence_start is not None:
-                silences.append([silence_start, silence_end])
-                silence_start = None
-
-    # Si el video termina en silencio, ffmpeg no escribe silence_end
-    if silence_start is not None:
-        silences.append([silence_start, video_duration])
-
-    return silences
-
-
-def build_speech_segments(silences, video_duration):
-    speech_segments = []
-    current_start = 0.0
-
-    for silence in silences:
-        # Se deja un poco de silencio en los bordes para que el corte no suene brusco
-        cut_start = silence[0] + SILENCE_PADDING_SECONDS
-        cut_end = silence[1] - SILENCE_PADDING_SECONDS
-
-        if cut_end - cut_start < 0.05:
-            continue
-
-        if cut_start - current_start > 0.05:
-            speech_segments.append([current_start, cut_start])
-        current_start = cut_end
-
-    if video_duration - current_start > 0.05:
-        speech_segments.append([current_start, video_duration])
-
-    return speech_segments
-
-
-def remove_silences(video_path, output_path, work_folder):
-    show_status("Detectando silencios...")
-    video_duration = get_video_duration(video_path)
-    silences = find_silences(video_path, video_duration)
-    segments = build_speech_segments(silences, video_duration)
-
+#aplica los tramos de silences.py al video
+def cut_silences(video_path, segments, output_path, work_folder):
     show_status("Cortando " + str(len(segments)) + " fragmentos...")
     clip_names = []
 
@@ -105,14 +46,14 @@ def remove_silences(video_path, output_path, work_folder):
         clip_path = os.path.join(work_folder, clip_name)
 
         command = [
-            "ffmpeg", "-y",#sobreescritura if exists
-            "-ss", str(start),#inicio del corte
-            "-i", video_path,#video entrada
-            "-t", str(length),#duracion
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",#codecs H.264, preset de poca compresion
-            "-pix_fmt", "yuv420p",#formato de color
-            "-c:a", "aac", "-b:a", "160k",#audio
-            clip_path,#archivo salida
+            "ffmpeg", "-y",
+            "-ss", str(start),
+            "-i", video_path,
+            "-t", str(length),
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "160k",
+            clip_path,
         ]
         run_command(command)
         clip_names.append(clip_name)
@@ -125,7 +66,7 @@ def remove_silences(video_path, output_path, work_folder):
     show_status("Uniendo fragmentos...")
     command = [
         "ffmpeg", "-y",
-        "-f", "concat",#concat => lee la lista de segmentos y crea un nuevo clip con todos pegados
+        "-f", "concat",#pega todos los clips de la lista
         "-safe", "0",
         "-i", "clips.txt",
         "-c", "copy",
@@ -134,13 +75,28 @@ def remove_silences(video_path, output_path, work_folder):
     run_command(command, work_folder)
 
 
+#incrusta el .srt de captions.py en el video
+def burn_captions(video_path, srt_name, output_path, work_folder):
+    #ruta relativa del srt para evitar problemas con rutas de windows en el filtro
+    video_filter = "subtitles=" + srt_name + ":force_style='" + CAPTION_STYLE + "'"
+    command = [
+        "ffmpeg", "-y",
+        "-i", video_path,
+        "-vf", video_filter,
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "160k",
+        output_path,
+    ]
+    run_command(command, work_folder)
 
-#main
+
 def read_arguments():
-    parser = argparse.ArgumentParser(description="Editor simple: recorte de silencios")
+    parser = argparse.ArgumentParser(description="Editor simple: recorte de silencios y subtitulos")
     parser.add_argument("input", help="video de entrada")
     parser.add_argument("output", help="video de salida")
     parser.add_argument("--cut-silences", action="store_true", help="eliminar silencios")
+    parser.add_argument("--caption", action="store_true", help="agregar subtitulos automaticos (Whisper)")
     return parser.parse_args()
 
 
@@ -152,14 +108,42 @@ def main():
     work_folder = tempfile.mkdtemp()
 
     try:
+        current_path = input_path
+
         if arguments.cut_silences:
-            remove_silences(input_path, output_path, work_folder)
-        else:
-            shutil.copyfile(input_path, output_path)#default solo copia el mismo video
+            show_status("Detectando silencios...")
+            segments = silences.get_speech_segments(input_path)
+
+            if len(segments) == 0:
+                show_status("No se detecto voz, se omite el recorte")
+            else:
+                #si luego hay subtitulos, el recorte es intermedio
+                if arguments.caption:
+                    cut_path = os.path.join(work_folder, "sin_silencios.mp4")
+                else:
+                    cut_path = output_path
+                cut_silences(input_path, segments, cut_path, work_folder)
+                current_path = cut_path
+
+        if arguments.caption:
+            #los subtitulos se generan sobre el video ya recortado
+            srt_name = "captions.srt"
+            srt_path = os.path.join(work_folder, srt_name)
+            caption_count = captions.create_srt(current_path, srt_path, show_status=show_status)
+
+            if caption_count == 0:
+                show_status("No se detecto voz, se omiten los subtitulos")
+            else:
+                show_status("Incrustando " + str(caption_count) + " subtitulos...")
+                burn_captions(current_path, srt_name, output_path, work_folder)
+                current_path = output_path
+
+        if current_path != output_path:
+            shutil.copyfile(current_path, output_path)
 
         show_status("Listo")
     finally:
-        shutil.rmtree(work_folder, ignore_errors=True) #elimina la carpeta temporal
+        shutil.rmtree(work_folder, ignore_errors=True)
 
 
 if __name__ == "__main__":
